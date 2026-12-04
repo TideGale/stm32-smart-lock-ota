@@ -55,3 +55,7 @@ desktop.ini
 AppB/
 Tools/last_send.log
 com_capture.txt
+
+# Python 字节码缓存
+__pycache__/
+*.pyc
