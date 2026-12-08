@@ -1,39 +1,30 @@
 /* USER CODE BEGIN Header */
 /**
-	******************************************************************************
-	* @file           : main.c
-	* @brief          : Main program body
-	******************************************************************************
-	* @attention
-	*
-	* Copyright (c) 2026 STMicroelectronics.
-	* All rights reserved.
-	*
-	* This software is licensed under terms that can be found in the LICENSE file
-	* in the root directory of this software component.
-	* If no LICENSE file comes with this software, it is provided AS-IS.
-	*
-	******************************************************************************
-	*/
+  ******************************************************************************
+  * @file           : main.c
+  * @brief          : Main program body
+  ******************************************************************************
+  * @attention
+  *
+  * Copyright (c) 2026 STMicroelectronics.
+  * All rights reserved.
+  *
+  * This software is licensed under terms that can be found in the LICENSE file
+  * in the root directory of this software component.
+  * If no LICENSE file comes with this software, it is provided AS-IS.
+  *
+  ******************************************************************************
+  */
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+#include "usart.h"
+#include "gpio.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include <stdio.h>      // printf 和 FILE 类型的声明
-#include "w25q.h"       // w25q_read_id 的声明
-#include "ota_meta.h"
-#include "crc32.h"      // crc32_flash 的声明，算 A/B 区 CRC 用
-#include "FreeRTOS.h"
-#include "task.h"
-#include "app_oled.h"
-#include "app_key.h"
-#include "lock.h"
-#include "app_fp.h"
-#include "app_pass.h"
-#include "esp8266.h"
-#include "ota.h"
+#include <stdio.h>
+#include <string.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -52,11 +43,6 @@
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
-I2C_HandleTypeDef hi2c1;
-
-SPI_HandleTypeDef hspi2;
-
-UART_HandleTypeDef huart1;
 
 /* USER CODE BEGIN PV */
 
@@ -64,33 +50,16 @@ UART_HandleTypeDef huart1;
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
-static void MX_GPIO_Init(void);
-static void MX_SPI2_Init(void);
-static void MX_USART1_UART_Init(void);
-static void MX_I2C1_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-
-void vApplicationMallocFailedHook(void)                             // 堆不够时进来
+// 通过 USART1 阻塞发送字符串，不依赖 MicroLIB 半主机
+static void uart1_send_str(const char *str)
 {
-	taskDISABLE_INTERRUPTS();                                       // 关中断，停在原地
-	for (;;)
-	{
-	}
-}
-
-void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)  // 任务栈溢出时进来
-{
-	(void)xTask;
-	(void)pcTaskName;
-	taskDISABLE_INTERRUPTS();                                       // 关中断，停在原地
-	for (;;)
-	{
-	}
+	HAL_UART_Transmit(&huart1, (uint8_t *)str, (uint16_t)strlen(str), 100);
 }
 /* USER CODE END 0 */
 
@@ -102,12 +71,6 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-
-  /* 向量表基址正常由 Bootloader 按要启动的槽设好；只有没指向 A/B 槽时才兜底回 A */
-  if (SCB->VTOR != OTA_SLOT_A_ADDR && SCB->VTOR != OTA_SLOT_B_ADDR)
-  {
-      SCB->VTOR = OTA_SLOT_A_ADDR;
-  }
 
   /* USER CODE END 1 */
 
@@ -129,66 +92,42 @@ int main(void)
 
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
-  MX_SPI2_Init();
   MX_USART1_UART_Init();
-  MX_I2C1_Init();
   /* USER CODE BEGIN 2 */
+	char msg[96];
+	uint32_t count = 0;
 
-
-	printf("[App] W25Q ID = 0x%06X\r\n", w25q_read_id());   // 读 JEDEC ID，验证 App 侧 SPI 通不通
-	printf("[App] hello\r\n");                              // 确认 printf 本身能用
-	printf("[App] build " __DATE__ " " __TIME__ "\r\n");     // 编译时刻，用来确认跑的是哪一版固件
-  
-	printf("[App] main=0x%08X VTOR=0x%08X\r\n",                     // 本镜像的链接地址
-  (uint32_t)&main, SCB->VTOR);                                // 和向量表基址
-
-	ota_meta_t meta;                                                // 当前元数据
-
-	ota_meta_load(&meta);                                           // 从 Flash 读元数据
-		printf("[App] RUN slot=%c  addr=0x%08X  size=%u KB\r\n",          // 一眼看出跑在哪个槽
-	       (SCB->VTOR == OTA_SLOT_A_ADDR) ? 'A' : 'B',
-	       (unsigned)SCB->VTOR,
-	       (unsigned)(OTA_FW_SIZE / 1024));
-printf("[App] boot: vtor=0x%08X slot=%d trial=%d cnt=%d\r\n",   // 从哪个槽起来的
-		SCB->VTOR, meta.active_slot, meta.trial, meta.boot_count);  // 槽号、试启动、失败次数
-
-	// ===== 试启动确认：能跑到这里，说明固件活到了 main =====
-	if (ota_meta_is_valid(&meta) && meta.trial == 1)                // 这次是试启动
-	{
-		if (SCB->VTOR == ota_slot_addr(meta.active_slot))           // 跑的就是活动槽
-		{
-			meta.trial = 0;                                         // 确认能跑
-			meta.boot_count = 0;                                    // 计数归零
-			ota_meta_save(&meta);                                   // 写回
-			printf("[App] confirmed, trial cleared\r\n");           // 打印
-		}
-		else                                                        // 回退上来的
-		{
-			printf("[App] fallback boot, not confirm\r\n");         // 不清 trial
-		}
-	}
-
-	app_oled_start(&hi2c1);                                      // 初始化 OLED，建显示任务
-	app_key_start();                                             // 建键盘扫描任务
-	lock_start();                                                // 建锁体任务
-	app_fp_start();                                              // 建指纹任务
-	app_pass_start();                                            // 建密码任务
-	esp_start();                                                 // 建 WiFi 任务
-	ota_task_start();                                            // 建 OTA 命令任务（串口 P / A）
-	printf("[App] heap free=%u B\r\n", (unsigned)xPortGetFreeHeapSize());
-	vTaskStartScheduler();                                       // 启动调度器，正常不返回
+	// 上电先打印主频和向量表地址，验证 168MHz 时钟树与启动位置
+	snprintf(msg, sizeof(msg),
+		"[F407] boot ok, sysclk=%lu Hz, vtor=0x%08lX\r\n",
+		(unsigned long)HAL_RCC_GetSysClockFreq(),
+		(unsigned long)SCB->VTOR);
+	uart1_send_str(msg);
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-	while (1)
-	{
-
-
+  while (1)
+  {
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-	}
+		// 每 500ms 翻转一次底板 LED2（PA15）
+		HAL_GPIO_TogglePin(LED_STATUS_GPIO_Port, LED_STATUS_Pin);
+		HAL_Delay(500);
+		count++;
+
+		// 每 2 次翻转（约 1 秒）打印一次滴答计数，验证 SysTick 与串口
+		if ((count % 2U) == 0U)
+		{
+			uint32_t led_state = (uint32_t)HAL_GPIO_ReadPin(LED_STATUS_GPIO_Port, LED_STATUS_Pin);
+			snprintf(msg, sizeof(msg),
+				"[F407] tick=%lu ms, led=%lu\r\n",
+				(unsigned long)HAL_GetTick(),
+				(unsigned long)led_state);
+			uart1_send_str(msg);
+		}
+  }
   /* USER CODE END 3 */
 }
 
@@ -201,16 +140,22 @@ void SystemClock_Config(void)
   RCC_OscInitTypeDef RCC_OscInitStruct = {0};
   RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
 
+  /** Configure the main internal regulator output voltage
+  */
+  __HAL_RCC_PWR_CLK_ENABLE();
+  __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE1);
+
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
   RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE;
   RCC_OscInitStruct.HSEState = RCC_HSE_ON;
-  RCC_OscInitStruct.HSEPredivValue = RCC_HSE_PREDIV_DIV1;
-  RCC_OscInitStruct.HSIState = RCC_HSI_ON;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
-  RCC_OscInitStruct.PLL.PLLMUL = RCC_PLL_MUL9;
+  RCC_OscInitStruct.PLL.PLLM = 4;
+  RCC_OscInitStruct.PLL.PLLN = 168;
+  RCC_OscInitStruct.PLL.PLLP = RCC_PLLP_DIV2;
+  RCC_OscInitStruct.PLL.PLLQ = 4;
   if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
   {
     Error_Handler();
@@ -222,201 +167,16 @@ void SystemClock_Config(void)
                               |RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2;
   RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
   RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
-  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV2;
-  RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV1;
+  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV4;
+  RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV2;
 
-  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_2) != HAL_OK)
+  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_5) != HAL_OK)
   {
     Error_Handler();
   }
-}
-
-/**
-  * @brief I2C1 Initialization Function
-  * @param None
-  * @retval None
-  */
-static void MX_I2C1_Init(void)
-{
-
-  /* USER CODE BEGIN I2C1_Init 0 */
-
-  /* USER CODE END I2C1_Init 0 */
-
-  /* USER CODE BEGIN I2C1_Init 1 */
-
-  /* USER CODE END I2C1_Init 1 */
-  hi2c1.Instance = I2C1;
-  hi2c1.Init.ClockSpeed = 400000;
-  hi2c1.Init.DutyCycle = I2C_DUTYCYCLE_2;
-  hi2c1.Init.OwnAddress1 = 0;
-  hi2c1.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
-  hi2c1.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
-  hi2c1.Init.OwnAddress2 = 0;
-  hi2c1.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
-  hi2c1.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
-  if (HAL_I2C_Init(&hi2c1) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  /* USER CODE BEGIN I2C1_Init 2 */
-
-  /* USER CODE END I2C1_Init 2 */
-
-}
-
-/**
-  * @brief SPI2 Initialization Function
-  * @param None
-  * @retval None
-  */
-static void MX_SPI2_Init(void)
-{
-
-  /* USER CODE BEGIN SPI2_Init 0 */
-
-  /* USER CODE END SPI2_Init 0 */
-
-  /* USER CODE BEGIN SPI2_Init 1 */
-
-  /* USER CODE END SPI2_Init 1 */
-  /* SPI2 parameter configuration*/
-  hspi2.Instance = SPI2;
-  hspi2.Init.Mode = SPI_MODE_MASTER;
-  hspi2.Init.Direction = SPI_DIRECTION_2LINES;
-  hspi2.Init.DataSize = SPI_DATASIZE_8BIT;
-  hspi2.Init.CLKPolarity = SPI_POLARITY_LOW;
-  hspi2.Init.CLKPhase = SPI_PHASE_1EDGE;
-  hspi2.Init.NSS = SPI_NSS_SOFT;
-  hspi2.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_4;      // 18MHz 降到 9MHz，飞线太长时更稳
-  hspi2.Init.FirstBit = SPI_FIRSTBIT_MSB;
-  hspi2.Init.TIMode = SPI_TIMODE_DISABLE;
-  hspi2.Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
-  hspi2.Init.CRCPolynomial = 10;
-  if (HAL_SPI_Init(&hspi2) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  /* USER CODE BEGIN SPI2_Init 2 */
-
-  /* USER CODE END SPI2_Init 2 */
-
-}
-
-/**
-  * @brief USART1 Initialization Function
-  * @param None
-  * @retval None
-  */
-static void MX_USART1_UART_Init(void)
-{
-
-  /* USER CODE BEGIN USART1_Init 0 */
-
-  /* USER CODE END USART1_Init 0 */
-
-  /* USER CODE BEGIN USART1_Init 1 */
-
-  /* USER CODE END USART1_Init 1 */
-  huart1.Instance = USART1;
-  huart1.Init.BaudRate = 115200;
-  huart1.Init.WordLength = UART_WORDLENGTH_8B;
-  huart1.Init.StopBits = UART_STOPBITS_1;
-  huart1.Init.Parity = UART_PARITY_NONE;
-  huart1.Init.Mode = UART_MODE_TX_RX;
-  huart1.Init.HwFlowCtl = UART_HWCONTROL_NONE;
-  huart1.Init.OverSampling = UART_OVERSAMPLING_16;
-  if (HAL_UART_Init(&huart1) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  /* USER CODE BEGIN USART1_Init 2 */
-
-  /* USER CODE END USART1_Init 2 */
-
-}
-
-/**
-  * @brief GPIO Initialization Function
-  * @param None
-  * @retval None
-  */
-static void MX_GPIO_Init(void)
-{
-  GPIO_InitTypeDef GPIO_InitStruct = {0};
-  /* USER CODE BEGIN MX_GPIO_Init_1 */
-
-  /* USER CODE END MX_GPIO_Init_1 */
-
-  /* GPIO Ports Clock Enable */
-  __HAL_RCC_GPIOD_CLK_ENABLE();
-  __HAL_RCC_GPIOA_CLK_ENABLE();
-  __HAL_RCC_GPIOB_CLK_ENABLE();
-
-  /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_1, GPIO_PIN_SET);
-
-  /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0|GPIO_PIN_1|GPIO_PIN_12|GPIO_PIN_3, GPIO_PIN_SET);
-
-  /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_15, GPIO_PIN_RESET);
-
-  /*Configure GPIO pin : PA1 */
-  GPIO_InitStruct.Pin = GPIO_PIN_1;
-  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
-  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
-  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
-
-  /*Configure GPIO pin : PA2 */
-  GPIO_InitStruct.Pin = GPIO_PIN_2;
-  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
-  GPIO_InitStruct.Pull = GPIO_PULLUP;
-  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
-
-  /*Configure GPIO pins : PB0 PB1 PB3 */
-  GPIO_InitStruct.Pin = GPIO_PIN_0|GPIO_PIN_1|GPIO_PIN_3;
-  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
-  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
-  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
-
-  /*Configure GPIO pins : PB10 PB5 PB9 */
-  GPIO_InitStruct.Pin = GPIO_PIN_10|GPIO_PIN_5|GPIO_PIN_9;
-  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
-  GPIO_InitStruct.Pull = GPIO_PULLUP;
-  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
-
-  /*Configure GPIO pin : PB12 */
-  GPIO_InitStruct.Pin = GPIO_PIN_12;
-  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
-  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
-
-  /*Configure GPIO pin : PA15 */
-  GPIO_InitStruct.Pin = GPIO_PIN_15;
-  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
-  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
-
-  /* USER CODE BEGIN MX_GPIO_Init_2 */
-
-  /* USER CODE END MX_GPIO_Init_2 */
 }
 
 /* USER CODE BEGIN 4 */
-
-
-// 重定向 printf 到串口1
-int fputc(int ch, FILE *f)                                          // printf 每输出一个字符就调它一次
-{
-	HAL_UART_Transmit(&huart1, (uint8_t *)&ch, 1, HAL_MAX_DELAY);   // 用串口1发这一个字节，死等到发完
-	return ch;                                                      // 原样返回，不然 printf 以为写失败会中断
-}
-
 
 /* USER CODE END 4 */
 
@@ -427,11 +187,11 @@ int fputc(int ch, FILE *f)                                          // printf �
 void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
-	/* User can add his own implementation to report the HAL error return state */
-	__disable_irq();
-	while (1)
-	{
-	}
+  /* User can add his own implementation to report the HAL error return state */
+  __disable_irq();
+  while (1)
+  {
+  }
   /* USER CODE END Error_Handler_Debug */
 }
 #ifdef USE_FULL_ASSERT
@@ -445,8 +205,8 @@ void Error_Handler(void)
 void assert_failed(uint8_t *file, uint32_t line)
 {
   /* USER CODE BEGIN 6 */
-	/* User can add his own implementation to report the file name and line number,
-	ex: printf("Wrong parameters value: file %s on line %d\r\n", file, line) */
+  /* User can add his own implementation to report the file name and line number,
+     ex: printf("Wrong parameters value: file %s on line %d\r\n", file, line) */
   /* USER CODE END 6 */
 }
 #endif /* USE_FULL_ASSERT */
