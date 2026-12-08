@@ -57,6 +57,14 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define LOCK_IN_Pin GPIO_PIN_0
+#define LOCK_IN_GPIO_Port GPIOC
+#define W25Q_CS_Pin GPIO_PIN_12
+#define W25Q_CS_GPIO_Port GPIOB
+#define FORCE_OTA_Pin GPIO_PIN_8
+#define FORCE_OTA_GPIO_Port GPIOD
+#define BEEP_Pin GPIO_PIN_9
+#define BEEP_GPIO_Port GPIOD
 #define LED_STATUS_Pin GPIO_PIN_15
 #define LED_STATUS_GPIO_Port GPIOA
 
