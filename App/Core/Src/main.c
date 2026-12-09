@@ -26,6 +26,7 @@
 /* USER CODE BEGIN Includes */
 #include <stdio.h>
 #include <string.h>
+#include "ota_meta.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -261,7 +262,20 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
+	// 安全兜底：若从调试器直接复位进 App，按当前代码地址自动修正中断向量表基址
+	if (SCB->VTOR == OTA_BOOT_ADDR)
+	{
+		uint32_t pc_addr = (uint32_t)main;
 
+		if (pc_addr >= OTA_SLOT_B_ADDR)
+		{
+			SCB->VTOR = OTA_SLOT_B_ADDR;
+		}
+		else if (pc_addr >= OTA_SLOT_A_ADDR)
+		{
+			SCB->VTOR = OTA_SLOT_A_ADDR;
+		}
+	}
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
@@ -285,10 +299,11 @@ int main(void)
   MX_SPI2_Init();
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
-	char msg[96];
+	char msg[128];
 	uint32_t last_led_tick = HAL_GetTick();
 	uint32_t last_log_tick = HAL_GetTick();
 	uint8_t rx_ch = 0U;
+	ota_meta_t meta;
 
 	// 上电打印主频和向量表地址
 	snprintf(msg, sizeof(msg),
@@ -297,10 +312,36 @@ int main(void)
 		(unsigned long)SCB->VTOR);
 	uart_send_str(msg);
 
+	// 读取 OTA 元数据并在试启动阶段完成确认
+	ota_meta_load(&meta);
+	if (ota_meta_is_valid(&meta) != 0)
+	{
+		snprintf(msg, sizeof(msg),
+			"[APP] meta slot=%u trial=%u cnt=%u\r\n",
+			(unsigned int)meta.active_slot,
+			(unsigned int)meta.trial,
+			(unsigned int)meta.boot_count);
+		uart_send_str(msg);
+
+		if (meta.trial == 1U)
+		{
+			meta.trial = 0U;
+			meta.boot_count = 0U;
+			if (ota_meta_save(&meta) == 0)
+			{
+				uart_send_str("[APP] ota trial confirmed\r\n");
+			}
+		}
+	}
+	else
+	{
+		uart_send_str("[APP] meta invalid\r\n");
+	}
+
 	// 自动验收板载 W25Q128 与有源蜂鸣器
 	w25q_selftest();
 	beep_pulse(120U);
-	uart_send_str("[TEST] cmd: W=w25q, B=beep, L=lock(1s)\r\n");
+	uart_send_str("[TEST] cmd: W=w25q, B=beep, L=lock(1s), M=meta, R=reset\r\n");
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -333,6 +374,31 @@ int main(void)
 			else if ((rx_ch == 'L') || (rx_ch == 'l'))
 			{
 				lock_pulse(1000U);
+			}
+			else if ((rx_ch == 'M') || (rx_ch == 'm'))
+			{
+				ota_meta_load(&meta);
+				if (ota_meta_is_valid(&meta) != 0)
+				{
+					snprintf(msg, sizeof(msg),
+						"[APP] meta slot=%u trial=%u cnt=%u crc_a=0x%08lX crc_b=0x%08lX\r\n",
+						(unsigned int)meta.active_slot,
+						(unsigned int)meta.trial,
+						(unsigned int)meta.boot_count,
+						(unsigned long)meta.crc_a,
+						(unsigned long)meta.crc_b);
+					uart_send_str(msg);
+				}
+				else
+				{
+					uart_send_str("[APP] meta invalid\r\n");
+				}
+			}
+			else if ((rx_ch == 'R') || (rx_ch == 'r'))
+			{
+				uart_send_str("[APP] system reset\r\n");
+				HAL_Delay(20U);
+				NVIC_SystemReset();
 			}
 		}
 
