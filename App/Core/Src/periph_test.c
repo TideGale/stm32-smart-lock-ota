@@ -67,6 +67,8 @@ void periph_esp_init(void)                                  // 拉高 Wi-Fi 使�
 {
 	esp_rx_clear();                                         // 先清干净缓冲
 	HAL_GPIO_WritePin(WIFI_EN_GPIO_Port, WIFI_EN_Pin, GPIO_PIN_SET);  // PC7 给高电平让 ESP-01S 的 EN 脚工作
+	HAL_NVIC_SetPriority(USART3_IRQn, 6U, 0U);              // 抢占优先级设为 6（必须 >= FreeRTOS 的 MAX_SYSCALL 阈值 5）
+	HAL_NVIC_EnableIRQ(USART3_IRQn);                        // 使能 USART3 全局中断
 	HAL_UART_Receive_IT(&huart3, &s_esp_rx_byte, 1U);       // 挂上 USART3 第一字节中断接收
 }
 
