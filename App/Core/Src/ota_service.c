@@ -4,6 +4,7 @@
 #include "w25q.h"                                           // W25Q128 外部 Flash 擦写读接口
 #include "crc32.h"                                          // 流式与整块 CRC32 校验
 #include "ota_meta.h"                                       // 扇区 2 元数据读写与分区地址
+#include "periph_test.h"                                    // ESP-01S（USART3）回调转接函数
 #include <stdio.h>                                          // snprintf 格式化日志
 #include <string.h>                                         // strlen / memset / memcmp
 
@@ -65,6 +66,10 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)     // HAL 串口收满 
 
 		HAL_UART_Receive_IT(&huart2, &s_rx_byte, 1U);       // 立刻重新挂下一字节接收，不断流
 	}
+	else if (huart->Instance == USART3)                     // 如果是 ESP-01S 所接的 USART3
+	{
+		periph_esp_rx_isr();                                // 转交外设测试模块把字节塞进 ESP 缓冲并续挂接收
+	}
 }
 
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)      // HAL 串口出错回调（过载/帧错/噪声后自动救活）
@@ -75,6 +80,10 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)      // HAL 串口出错�
 		__HAL_UART_CLEAR_FEFLAG(huart);                     // 清帧错误标志
 		__HAL_UART_CLEAR_NEFLAG(huart);                     // 清噪声错误标志
 		HAL_UART_Receive_IT(&huart2, &s_rx_byte, 1U);       // 重新挂单字节中断接收
+	}
+	else if (huart->Instance == USART3)                     // 针对 USART3 的报错同样要恢复接收
+	{
+		periph_esp_err_isr();                               // 清掉错误标志并重启 USART3 中断接收
 	}
 }
 

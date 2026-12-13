@@ -18,6 +18,7 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+#include "i2c.h"
 #include "spi.h"
 #include "usart.h"
 #include "gpio.h"
@@ -29,6 +30,7 @@
 #include "ota_meta.h"                                       // 扇区 2 元数据与 A/B 槽地址定义
 #include "w25q.h"                                           // 板载 W25Q128 擦写读测试
 #include "ota_service.h"                                    // 串口接收与 OTA 升级流程接口
+#include "periph_test.h"                                    // OLED、矩阵键盘、指纹、ESP-01S、传感器验收函数
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -38,7 +40,6 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -147,7 +148,7 @@ int main(void)
 
   /* USER CODE BEGIN 1 */
 	// 安全兜底：万一用调试器直接复位起跑 App（绕过了 Bootloader），按当前代码位置自动修正 VTOR
-	if (SCB->VTOR == OTA_BOOT_ADDR)                         // VTOR 还停在 0x08000000 说明不是 Bootloader 跳过来的
+	if ((SCB->VTOR == OTA_BOOT_ADDR) || (SCB->VTOR == 0U))  // VTOR 停在 0 或 0x08000000 说明不是 Bootloader 跳过来的
 	{
 		uint32_t pc_addr = (uint32_t)main;                  // 看一下 main 函数自己身在片内 Flash 哪一块
 
@@ -182,17 +183,28 @@ int main(void)
   MX_GPIO_Init();
   MX_SPI2_Init();
   MX_USART2_UART_Init();
+  MX_I2C1_Init();
+  MX_UART4_Init();
+  MX_USART3_UART_Init();
   /* USER CODE BEGIN 2 */
 	char msg[128];                                          // 串口输出缓冲
 	uint32_t last_led_tick = HAL_GetTick();                 // 上次闪烁 LED2 的时间
-	uint32_t last_log_tick = HAL_GetTick();                 // 上次打印心跳日志的时间
+	uint32_t last_force_ota = (uint32_t)HAL_GPIO_ReadPin(FORCE_OTA_GPIO_Port, FORCE_OTA_Pin);  // 记住 PD8 上回电平，跳变时能第一时间发现
 	uint8_t rx_ch = 0U;                                     // 串口单字节指令接收变量
 	ota_meta_t meta;                                        // 扇区 2 元数据缓存
 	const char *slot_name;                                  // 当前运行槽名称（"A" 或 "B"）
+	uint8_t last_door;                                      // 记住门磁 PC6 上次状态，变化时马上打印
+	uint8_t last_touch;                                     // 记住指纹触摸 PC8 上次状态，变化时马上打印
+	uint8_t kr = 0U;                                        // 键盘扫出来的行坐标（0~3）
+	uint8_t kc = 0U;                                        // 键盘扫出来的列坐标（0~3）
+	char key_ch;                                            // 本轮键盘轮询吐出的有效键字符
 
 	ota_uart_init();                                        // 打开 USART2 中断收包并清空环形缓冲
+	periph_esp_init();                                      // 拉高 Wi-Fi 使能脚并打开 USART3 中断接收
 
 	slot_name = (SCB->VTOR == OTA_SLOT_B_ADDR) ? "B" : "A"; // 按中断向量表基址判断自己是 A 槽还是 B 槽
+	last_door = (uint8_t)HAL_GPIO_ReadPin(DOOR_SENSOR_GPIO_Port, DOOR_SENSOR_Pin);  // 采一次开机时的门磁初态
+	last_touch = (uint8_t)HAL_GPIO_ReadPin(FP_TOUCH_GPIO_Port, FP_TOUCH_Pin);  // 采一次开机时的指纹触摸初态
 
 	snprintf(msg, sizeof(msg),                              // 开机报告：当前槽位、168MHz 主频与 VTOR 地址
 		"[F407] boot ok, slot=%s, sysclk=%lu Hz, vtor=0x%08lX\r\n",
@@ -226,9 +238,10 @@ int main(void)
 		ota_uart_send_str("[APP] meta invalid\r\n");        // 打印报警提示
 	}
 
-	w25q_selftest();                                        // 开机顺手做一遍 W25Q128 读写自检
+	w25q_selftest();                                        // 开机自动验收板载 W25Q128 读写
+	periph_oled_test();                                     // 开机顺便点亮 I2C1 OLED 并画棋盘格边框
 	beep_pulse(120U);                                       // 蜂鸣器滴一声提示系统就绪
-	ota_uart_send_str("[TEST] cmd: W=w25q, B=beep, L=lock, M=meta, D=recv, A=apply, R=reset\r\n");  // 打印测试菜单
+	ota_uart_send_str("[TEST] cmd: O=oled F=fp E=esp S=sensor W=w25q B=beep L=lock M=meta D/A=ota R=rst\r\n");  // 打印外设与 OTA 调试菜单
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -239,10 +252,28 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
 		uint32_t now = HAL_GetTick();                       // 读系统当前毫秒节拍
+		uint8_t cur_door;                                   // 本轮读到的门磁实时电平
+		uint8_t cur_touch;                                  // 本轮读到的指纹触摸实时电平
 
 		if (ota_uart_getc(&rx_ch) != 0)                     // 轮询环形缓冲看有没有串口控制指令进来
 		{
-			if ((rx_ch == 'W') || (rx_ch == 'w'))           // W：手动复测板载 W25Q128
+			if ((rx_ch == 'O') || (rx_ch == 'o'))           // O：手动复测 I2C1 OLED 屏幕
+			{
+				periph_oled_test();                         // 探测 0x3C 并重刷棋盘格图
+			}
+			else if ((rx_ch == 'F') || (rx_ch == 'f'))      // F：测试 UART4 AS608 指纹头握手
+			{
+				periph_as608_test();                        // 发默认密码握手包并打印应答
+			}
+			else if ((rx_ch == 'E') || (rx_ch == 'e'))      // E：测试 USART3 ESP-01S Wi-Fi 模组
+			{
+				periph_esp_test();                          // 发 AT 与 AT+GMR 并打印回显
+			}
+			else if ((rx_ch == 'S') || (rx_ch == 's'))      // S：查看各开关量传感器和使能脚电平
+			{
+				periph_print_sensors();                     // 打印 PC6/PC8/PD8/PC7 实时状态
+			}
+			else if ((rx_ch == 'W') || (rx_ch == 'w'))      // W：手动复测板载 W25Q128
 			{
 				w25q_selftest();                            // 跑一遍芯片 ID 和 256B 读写比对
 			}
@@ -294,23 +325,54 @@ int main(void)
 			}
 		}
 
+		key_ch = periph_keypad_poll(&kr, &kc);              // 非阻塞扫一次 4x4 键盘，按稳了吐出键字符
+		if (key_ch != 0)                                    // 有有效按键触发了按下边沿
+		{
+			snprintf(msg, sizeof(msg),                      // 打印行列坐标（0~3）和键值，方便现场核对线序
+				"[KEY] r=%u c=%u key='%c'\r\n",
+				(unsigned int)kr,
+				(unsigned int)kc,
+				key_ch);
+			ota_uart_send_str(msg);                         // 发送按键日志
+			beep_pulse(30U);                                // 蜂鸣器短滴 30ms 给按键反馈音
+		}
+
+		cur_door = (uint8_t)HAL_GPIO_ReadPin(DOOR_SENSOR_GPIO_Port, DOOR_SENSOR_Pin);  // 读取门磁 PC6 当前状态
+		if (cur_door != last_door)                          // 磁铁靠近或离开导致电平跳变了
+		{
+			last_door = cur_door;                           // 更新记忆状态
+			snprintf(msg, sizeof(msg), "[DOOR] state=%u\r\n", (unsigned int)cur_door);  // 拼出边沿变化通知
+			ota_uart_send_str(msg);                         // 立刻打印到串口
+		}
+
+		cur_touch = (uint8_t)HAL_GPIO_ReadPin(FP_TOUCH_GPIO_Port, FP_TOUCH_Pin);  // 读取指纹触摸唤醒脚 PC8 当前状态
+		if (cur_touch != last_touch)                        // 手指摸上去或拿开导致电平变化了
+		{
+			last_touch = cur_touch;                         // 更新记忆状态
+			snprintf(msg, sizeof(msg), "[FP] touch=%u\r\n", (unsigned int)cur_touch);  // 拼出触摸变化日志
+			ota_uart_send_str(msg);                         // 立刻打印到串口
+		}
+
 		if ((now - last_led_tick) >= 500U)                  // 每隔 500ms 闪一下状态灯（PA15）表示主循环活着
 		{
 			last_led_tick = now;                            // 刷新闪烁时刻
 			HAL_GPIO_TogglePin(LED_STATUS_GPIO_Port, LED_STATUS_Pin);  // 翻转 PA15 输出电平
 		}
 
-		if ((now - last_log_tick) >= 1000U)                 // 每隔 1 秒打印一次心跳时间戳与 H1 跳线电平
+		// 仅在 PD8 电平跳变时即时报一次，平时保持串口安静方便测外设
 		{
 			uint32_t force_ota = (uint32_t)HAL_GPIO_ReadPin(FORCE_OTA_GPIO_Port, FORCE_OTA_Pin);  // 读 PD8 强制 OTA 脚（1=未插，0=插了跳线帽）
 
-			last_log_tick = now;                            // 刷新心跳时刻
-			snprintf(msg, sizeof(msg),                      // 拼心跳日志
-				"[F407-%s] tick=%lu ms, force_ota=%lu\r\n",
-				slot_name,
-				(unsigned long)now,
-				(unsigned long)force_ota);
-			ota_uart_send_str(msg);                         // 输出到串口
+			if (force_ota != last_force_ota)                // PD8 拔插跳线帽导致电平刚变过
+			{
+				last_force_ota = force_ota;                 // 刷新记忆状态
+				snprintf(msg, sizeof(msg),                  // 拼出即时跳变日志
+					"[F407-%s] force_ota=%lu (t=%lu ms)\r\n",
+					slot_name,
+					(unsigned long)force_ota,
+					(unsigned long)now);
+				ota_uart_send_str(msg);                     // 立刻输出
+			}
 		}
   }
   /* USER CODE END 3 */
