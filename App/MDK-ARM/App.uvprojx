@@ -274,8 +274,8 @@
               </OCR_RVCT3>
               <OCR_RVCT4>
                 <Type>1</Type>
-                <StartAddress>0x8000000</StartAddress>
-                <Size>0x80000</Size>
+                <StartAddress>0x800c000</StartAddress>
+                <Size>0x34000</Size>
               </OCR_RVCT4>
               <OCR_RVCT5>
                 <Type>1</Type>
@@ -441,6 +441,16 @@
               <FileName>app_oled.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/app_oled.c</FilePath>
+            </File>
+            <File>
+              <FileName>as608.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/Src/as608.c</FilePath>
+            </File>
+            <File>
+              <FileName>app_fp.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/Src/app_fp.c</FilePath>
             </File>
             <File>
               <FileName>main.c</FileName>

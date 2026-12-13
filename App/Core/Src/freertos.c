@@ -35,6 +35,7 @@
 #include "app_key.h"                                        // 4x4 键盘扫描任务与按键队列
 #include "app_pass.h"                                       // 密码验证与 3 次错误锁定任务
 #include "app_oled.h"                                       // OLED 5 行动态刷新任务
+#include "app_fp.h"                                         // AS608 指纹监控、录入与清库任务
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -120,6 +121,7 @@ void MX_FREERTOS_Init(void) {
 	app_key_start();                                        // 创建按键队列并拉起 4x4 键盘扫描任务
 	app_pass_start();                                       // 拉起密码输入与 3 次错误锁定任务
 	app_oled_start(&hi2c1);                                 // 初始化 SSD1306 并拉起 5 行界面刷新任务
+	app_fp_start();                                         // 拉起 AS608 指纹触摸识别与管理任务
 	xTaskCreate(vCmdTask, "CMD", 512U, NULL, 1U, NULL);     // 拉起独立 2KB 栈串口命令/OTA 任务（避开默认任务 128 字小栈）
   /* USER CODE END RTOS_THREADS */
 
@@ -164,9 +166,17 @@ static void vCmdTask(void *pvParameters)                    // 串口测试命�
 	{
 		if (ota_uart_getc(&rx_ch) != 0)                     // 从调试串口环形缓冲取指令字符
 		{
-			if ((rx_ch == 'F') || (rx_ch == 'f'))           // F：测试 AS608 指纹头 UART4 握手
+			if ((rx_ch == 'F') || (rx_ch == 'f'))           // F：交由指纹任务查询 AS608 在线状态与模板数
 			{
-				periph_as608_test();                        // 发默认密码握手包打印结果
+				app_fp_req_info();                          // 异步发请求，避免跨任务抢占 UART4
+			}
+			else if ((rx_ch == 'N') || (rx_ch == 'n'))      // N：触发录入一枚新指纹
+			{
+				app_fp_req_enroll();                        // 由指纹任务按序分配页号并引导录入
+			}
+			else if ((rx_ch == 'X') || (rx_ch == 'x'))      // X：清空 AS608 指纹库
+			{
+				app_fp_req_clear();                         // 由指纹任务下发整库清空指令
 			}
 			else if ((rx_ch == 'E') || (rx_ch == 'e'))      // E：测试 ESP-01S 的 AT 与版本查询
 			{

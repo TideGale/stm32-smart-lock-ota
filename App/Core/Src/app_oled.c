@@ -3,6 +3,7 @@
 #include "ota_meta.h"                                       // OTA_SLOT_A_ADDR 判定当前跑在哪一槽
 #include "lock.h"                                           // 查询锁开闭、倒计时、次数与门磁状态
 #include "app_pass.h"                                       // 查询当前输入的密码明文与锁定倒计时
+#include "app_fp.h"                                         // 查询 AS608 指纹在线态、命中页号、分数与总数
 #include "ota_service.h"                                    // ota_uart_send_str 串口日志
 #include "FreeRTOS.h"                                       // FreeRTOS 内核定义
 #include "task.h"                                           // vTaskDelay / xTaskCreate
@@ -87,8 +88,33 @@ static void vOledTask(void *pvParameters)                   // OLED 5 行动态�
 			snprintf(cur[2], sizeof(cur[2]), "PWD:____");     // 提示等待输入 4 位密码
 		}
 
-		// 第 3 页：指纹模块提示（下一小步接入 AS608 指纹任务后实时更新）
-		snprintf(cur[3], sizeof(cur[3]), "FP:ready");       // 当前先展示指纹就绪提示
+		// 第 3 页：AS608 指纹模块实时状态与匹配分数
+		if (g_fp_state == FP_ST_OFFLINE)                    // 指纹头未应答或掉线
+		{
+			snprintf(cur[3], sizeof(cur[3]), "FP:offline");  // 提示离线
+		}
+		else if (g_fp_state == FP_ST_ENROLL)                // 正在串口引导录入新指纹
+		{
+			snprintf(cur[3], sizeof(cur[3]), "FP:enroll...");  // 提示请按两次手指
+		}
+		else if (g_fp_state == FP_ST_MATCH)                 // 刚刚识别成功开锁
+		{
+			snprintf(cur[3], sizeof(cur[3]), "FP:OK #%u s:%u",
+				(unsigned int)g_fp_page,
+				(unsigned int)g_fp_score);
+		}
+		else if (g_fp_state == FP_ST_LOWSCORE)              // 匹配到但分数太低拒开
+		{
+			snprintf(cur[3], sizeof(cur[3]), "FP:low s:%u", (unsigned int)g_fp_score);
+		}
+		else if (g_fp_state == FP_ST_NOMATCH)               // 库里未匹配到这根手指
+		{
+			snprintf(cur[3], sizeof(cur[3]), "FP:no match");  // 提示未匹配
+		}
+		else                                                // 待机等待按压态
+		{
+			snprintf(cur[3], sizeof(cur[3]), "FP:ready (%u)", (unsigned int)g_fp_count);  // 显示就绪和已存总数
+		}
 
 		// 第 4 页：小键盘操作键提示（下一小步接入 ESP-01S MQTT 后同步网络态）
 		snprintf(cur[4], sizeof(cur[4]), "+OK -BK N:CLR");  // 提示 +确认 / -退格 / N清空

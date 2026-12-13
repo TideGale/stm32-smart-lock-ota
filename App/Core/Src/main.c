@@ -218,7 +218,7 @@ int main(void)
 
 	w25q_selftest();                                        // 开机自动验收板载 W25Q128 读写
 	beep_pulse(120U);                                       // 蜂鸣器滴一声提示即将切入 FreeRTOS 多任务
-	ota_uart_send_str("[TEST] cmd: F=fp E=esp S=sensor W=w25q B=beep L=lock M=meta D/A=ota R=rst\r\n");  // 打印测试菜单
+	ota_uart_send_str("[TEST] cmd: F=fp N=enroll X=clrfp E=esp S=sensor W=w25q B=beep L=lock M=meta D/A=ota R=rst\r\n");  // 打印测试菜单
   /* USER CODE END 2 */
 
   /* Call init function for freertos objects (in cmsis_os2.c) */
