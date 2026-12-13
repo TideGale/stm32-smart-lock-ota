@@ -11,9 +11,9 @@ Bootloader 的 CRC 校验能过（它只看内容一不一致），App 一跑就
 
 import sys
 
-SLOT_A = 0x08004000
-SLOT_B = 0x0801C000
-SLOT_SIZE = 0x18000
+SLOT_A = 0x0800C000
+SLOT_B = 0x08040000
+SLOT_SIZE = 0x34000
 
 
 def main():
