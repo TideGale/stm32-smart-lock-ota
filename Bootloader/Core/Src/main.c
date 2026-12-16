@@ -37,8 +37,8 @@ typedef void (*app_entry_t)(void);                          // 函数指针类�
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-// 开发期设为 1：用下载器直接烧完 App 后自动登记有效槽位 CRC32；量产封版前改成 0
-#define BOOT_ADOPT_ENABLE   1                               // 1=允许自动认领新烧入槽位，0=只认元数据里的官方 CRC
+// 封版设为 0：严格校验扇区 2 官方元数据 CRC32，关闭调试器烧写自动认领
+#define BOOT_ADOPT_ENABLE   0                               // 0=量产封版只认官方元数据 CRC，1=开发期自动认领新烧入槽位
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
