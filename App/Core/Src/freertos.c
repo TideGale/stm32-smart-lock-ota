@@ -36,6 +36,7 @@
 #include "app_pass.h"                                       // 密码验证与 3 次错误锁定任务
 #include "app_oled.h"                                       // OLED 5 行动态刷新任务
 #include "app_fp.h"                                         // AS608 指纹监控、录入与清库任务
+#include "esp8266.h"                                        // ESP-01S Wi-Fi 与 MQTT 远程控制任务
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -122,6 +123,7 @@ void MX_FREERTOS_Init(void) {
 	app_pass_start();                                       // 拉起密码输入与 3 次错误锁定任务
 	app_oled_start(&hi2c1);                                 // 初始化 SSD1306 并拉起 5 行界面刷新任务
 	app_fp_start();                                         // 拉起 AS608 指纹触摸识别与管理任务
+	esp_start();                                            // 拉起 ESP-01S 联网、MQTT 收发与保活任务
 	xTaskCreate(vCmdTask, "CMD", 512U, NULL, 1U, NULL);     // 拉起独立 2KB 栈串口命令/OTA 任务（避开默认任务 128 字小栈）
   /* USER CODE END RTOS_THREADS */
 
@@ -178,9 +180,9 @@ static void vCmdTask(void *pvParameters)                    // 串口测试命�
 			{
 				app_fp_req_clear();                         // 由指纹任务下发整库清空指令
 			}
-			else if ((rx_ch == 'E') || (rx_ch == 'e'))      // E：测试 ESP-01S 的 AT 与版本查询
+			else if ((rx_ch == 'E') || (rx_ch == 'e'))      // E：异步查询 ESP-01S 当前联网与 MQTT Broker 状态
 			{
-				periph_esp_test();                          // 发 AT 和 AT+GMR 并打印回显
+				esp_req_status();                           // 交给联网任务打印，避免抢占 USART3
 			}
 			else if ((rx_ch == 'S') || (rx_ch == 's'))      // S：打印门磁、触摸、PD8 与 Wi-Fi 使能脚状态
 			{

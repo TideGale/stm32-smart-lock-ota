@@ -4,6 +4,7 @@
 #include "lock.h"                                           // 查询锁开闭、倒计时、次数与门磁状态
 #include "app_pass.h"                                       // 查询当前输入的密码明文与锁定倒计时
 #include "app_fp.h"                                         // 查询 AS608 指纹在线态、命中页号、分数与总数
+#include "esp8266.h"                                        // 查询 ESP-01S Wi-Fi 与 MQTT 联网状态
 #include "ota_service.h"                                    // ota_uart_send_str 串口日志
 #include "FreeRTOS.h"                                       // FreeRTOS 内核定义
 #include "task.h"                                           // vTaskDelay / xTaskCreate
@@ -116,8 +117,23 @@ static void vOledTask(void *pvParameters)                   // OLED 5 行动态�
 			snprintf(cur[3], sizeof(cur[3]), "FP:ready (%u)", (unsigned int)g_fp_count);  // 显示就绪和已存总数
 		}
 
-		// 第 4 页：小键盘操作键提示（下一小步接入 ESP-01S MQTT 后同步网络态）
-		snprintf(cur[4], sizeof(cur[4]), "+OK -BK N:CLR");  // 提示 +确认 / -退格 / N清空
+		// 第 4 页：ESP-01S Wi-Fi 与 MQTT 实时联网状态
+		if (g_esp_state == ESP_ST_MQTT)                     // MQTT 已连上并完成订阅
+		{
+			snprintf(cur[4], sizeof(cur[4]), "NET:mqtt ok");  // 显示网络全通
+		}
+		else if (g_esp_state == ESP_ST_WIFI)                // Wi-Fi 已连上，正在尝试连 Broker
+		{
+			snprintf(cur[4], sizeof(cur[4]), "NET:wifi ok");  // 显示热点已连接
+		}
+		else if (g_esp_state == ESP_ST_AT)                  // AT 握手已通过，正在连热点
+		{
+			snprintf(cur[4], sizeof(cur[4]), "NET:at ok");  // 显示模组 AT 就绪
+		}
+		else                                                // 模组未应答或断线等待重连
+		{
+			snprintf(cur[4], sizeof(cur[4]), "NET:off");    // 显示网络离线
+		}
 
 		// 逐页差分刷新：哪页文字变了才通过 I2C 写哪页，省掉无效总线占用
 		for (i = 0U; i < OLED_LINE_NUM; i++)                // 遍历第 0~4 页

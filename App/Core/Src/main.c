@@ -180,7 +180,6 @@ int main(void)
 	const char *slot_name;                                  // 当前运行槽名称（"A" 或 "B"）
 
 	ota_uart_init();                                        // 打开 USART2 中断收包并清空环形缓冲
-	periph_esp_init();                                      // 拉高 Wi-Fi 使能脚并打开 USART3 中断接收
 
 	slot_name = (SCB->VTOR == OTA_SLOT_B_ADDR) ? "B" : "A"; // 按中断向量表基址判断自己是 A 槽还是 B 槽
 
